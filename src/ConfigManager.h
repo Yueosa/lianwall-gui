@@ -59,6 +59,10 @@ class ConfigManager : public QObject
     // --- daemon ---
     Q_PROPERTY(QString logLevel READ logLevel NOTIFY logLevelChanged)
 
+    // --- multi_output ---
+    Q_PROPERTY(QString multiOutputPrimary READ multiOutputPrimary NOTIFY multiOutputChanged)
+    Q_PROPERTY(QVariantMap multiOutputOutputs READ multiOutputOutputs NOTIFY multiOutputChanged)
+
     // --- 加载状态 ---
     Q_PROPERTY(bool configLoaded READ configLoaded NOTIFY configLoadedChanged)
 
@@ -95,6 +99,11 @@ public:
     QString vramBackend() const { return m_vramBackend; }
     QString vramCustomCommand() const { return m_vramCustomCommand; }
     QString logLevel() const { return m_logLevel; }
+    QString multiOutputPrimary() const { return m_multiOutputPrimary; }
+    QVariantMap multiOutputOutputs() const { return m_multiOutputOutputs.toVariantMap(); }
+    Q_INVOKABLE QVariantMap outputOverride(const QString &output) const;
+    Q_INVOKABLE void setMultiOutputPrimary(const QString &output);
+    Q_INVOKABLE void setOutputOverride(const QString &output, const QVariantMap &patch);
     bool configLoaded() const { return m_configLoaded; }
 
     // --- 本地设置 Getters ---
@@ -166,6 +175,7 @@ signals:
     void vramBackendChanged();
     void vramCustomCommandChanged();
     void logLevelChanged();
+    void multiOutputChanged();
     void configLoadedChanged();
 
     // 本地设置
@@ -217,4 +227,6 @@ private:
     QString m_vramBackend = QStringLiteral("auto");
     QString m_vramCustomCommand;
     QString m_logLevel = QStringLiteral("info");
+    QString m_multiOutputPrimary;
+    QJsonObject m_multiOutputOutputs;
 };

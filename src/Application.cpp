@@ -10,6 +10,7 @@
 #include "WallpaperListModel.h"
 #include "ThumbnailProvider.h"
 #include "WallpaperController.h"
+#include "OutputStageModel.h"
 
 #include <QQmlContext>
 #include <QIcon>
@@ -127,6 +128,13 @@ void Application::initComponents(const QString &socketPath)
     connect(m_frontend, &FrontendState::operationError, this, [this](const QString &message) {
         emit m_daemonState->daemonError(QStringLiteral("operation"), message, true);
     });
+
+    m_outputStageModel = new OutputStageModel(
+        m_daemonClient, m_daemonState, m_frontend, m_configManager, m_wallpaperModel, this);
+    connect(m_outputStageModel, &OutputStageModel::operationError, this, [this](const QString &message) {
+        emit m_daemonState->daemonError(QStringLiteral("output"), message, true);
+    });
+
     // 启动连接
     m_daemonClient->connectToDaemon();
 }
@@ -252,6 +260,7 @@ void Application::registerQmlTypes()
     ctx->setContextProperty("Frontend", m_frontend);
     ctx->setContextProperty("DaemonState", m_daemonState);
     ctx->setContextProperty("ConfigManager", m_configManager);
+    ctx->setContextProperty("OutputStage", m_outputStageModel);
 
     // 壁纸模型暴露给 QML
     ctx->setContextProperty("WallpaperModel", m_wallpaperModel);

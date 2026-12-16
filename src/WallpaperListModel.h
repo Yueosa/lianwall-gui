@@ -55,6 +55,10 @@ public:
         OutsideScheduleRole, TimeConstraintsRole,
         ModifiedRole,
         IsVideoRole,          // 根据文件扩展名判断
+        WidthRole,
+        HeightRole,
+        OrientationRole,
+        ActiveOutputsRole,
     };
 
     explicit WallpaperListModel(DaemonClient *client, WallpaperController *controller, QObject *parent = nullptr);
@@ -108,6 +112,12 @@ public:
     /// 通过路径设为当前壁纸（安全：不依赖行号）
     Q_INVOKABLE void setAsCurrentByPath(const QString &path);
 
+    /// 更新活跃输出与壁纸路径的映射（供多屏画廊徽标展示）
+    void setActiveOutputMap(const QHash<QString, QStringList> &pathToOutputs);
+
+    /// 按路径获取详情信息（供画廊详情抽屉读取）
+    Q_INVOKABLE QVariantMap itemInfoByPath(const QString &path) const;
+
 signals:
     void metadataChanged();
     void modeChanged();
@@ -138,6 +148,7 @@ private:
     int m_spaceCount = 0;
     QVector<Daemon::WallpaperPoint> m_items;
     QHash<QString, qint64> m_modifiedTimes;
+    QHash<QString, QStringList> m_activeOutputsByPath;
     QString m_activePath;
     QString m_mode;
     bool m_loading = false;
@@ -161,6 +172,12 @@ class WallpaperFilterModel : public QSortFilterProxyModel
     /// 锁定状态过滤：-1=全部, 0=未锁定, 1=已锁定
     Q_PROPERTY(int lockFilter READ lockFilter WRITE setLockFilter NOTIFY lockFilterChanged)
 
+    /// 方向过滤：""=全部, "landscape", "portrait", "square"
+    Q_PROPERTY(QString orientationFilter READ orientationFilter WRITE setOrientationFilter NOTIFY orientationFilterChanged)
+
+    /// 媒体类型过滤：""=全部, "Video", "Image"
+    Q_PROPERTY(QString mediaFilter READ mediaFilter WRITE setMediaFilter NOTIFY mediaFilterChanged)
+
     /// 过滤后的数量
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
@@ -176,6 +193,12 @@ public:
 
     int lockFilter() const { return m_lockFilter; }
     void setLockFilter(int filter);
+
+    QString orientationFilter() const { return m_orientationFilter; }
+    void setOrientationFilter(const QString &orientation);
+
+    QString mediaFilter() const { return m_mediaFilter; }
+    void setMediaFilter(const QString &media);
 
     int count() const { return rowCount(); }
 
@@ -196,6 +219,8 @@ signals:
     void sortKeyChanged();
     void searchTextChanged();
     void lockFilterChanged();
+    void orientationFilterChanged();
+    void mediaFilterChanged();
     void countChanged();
 
 protected:
@@ -207,4 +232,6 @@ private:
     QString m_sortKey = QStringLiteral("name");
     QString m_searchText;
     int m_lockFilter = -1;   // -1=全部
+    QString m_orientationFilter;
+    QString m_mediaFilter;
 };

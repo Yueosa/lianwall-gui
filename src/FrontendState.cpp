@@ -17,15 +17,15 @@ FrontendState::FrontendState(DaemonClient *client, QObject *parent)
     : QObject(parent), m_client(client)
 {
     connect(client, &DaemonClient::connectionChanged, this, [this](bool connected) {
-        ++m_epoch; m_revision = 0; m_haveRuntime = false; m_engineSubscribed = false; m_librarySubscribed = false;
-        m_runtime = {}; m_engineInfo = {}; m_outputs.clear(); m_hooks.clear();
+        ++m_epoch; m_revision = 0; m_haveRuntime = false; m_engineSubscribed = false; m_librarySubscribed = false; m_outputSubscribed = false; m_outputEventsUnsupported = false;
+        m_runtime = {}; m_engineInfo = {}; m_outputs.clear(); m_outputProtocols.clear(); m_hooks.clear();
         m_logRefreshAgain = false; m_requestedLogLevel.clear();
         m_logs.clear(); m_vramTest.clear(); m_logsError.clear(); m_logPath.clear(); m_logFilter.clear(); m_logEnvironmentOverride = false;
         emit logsChanged(); emit vramTestChanged();
         m_pending.clear(); m_rotationPaused = false; m_temporaryPause = false;
         emit runtimeChanged(); emit engineInfoChanged(); emit outputsChanged(); emit hooksChanged();
         emit pendingChanged(); emit rotationChanged();
-        if (connected) { refreshEngine(); refreshHooks(); refreshRotation(); }
+        if (connected) { refreshEngine(); refreshOutputs(); refreshHooks(); refreshRotation(); }
     });
     connect(client, &DaemonClient::initialEngineInfoReceived, this, &FrontendState::applyInfo);
     connect(client, &DaemonClient::eventReceived, this, [this](const Daemon::DaemonEvent &event) {
@@ -84,6 +84,7 @@ void FrontendState::refreshEngine()
         applyInfo(response.payload);
         if (!m_engineSubscribed) {
             m_engineSubscribed = true;
+            m_outputSubscribed = !m_outputEventsUnsupported;
             updateSubscription();
         }
     });
@@ -96,17 +97,34 @@ void FrontendState::enableLibraryEvents()
     updateSubscription();
 }
 
+void FrontendState::enableOutputEvents()
+{
+    if (m_outputSubscribed || m_outputEventsUnsupported || !m_client->isConnected()) return;
+    m_outputSubscribed = true;
+    updateSubscription();
+}
+
 void FrontendState::updateSubscription()
 {
     QList<Daemon::EventType> events{Daemon::EventType::All};
     if (m_engineSubscribed) events.append(Daemon::EventType::EngineChanged);
     if (m_librarySubscribed) events.append(Daemon::EventType::LibraryChanged);
+    if (m_outputSubscribed && !m_outputEventsUnsupported) events.append(Daemon::EventType::OutputChanged);
     const QPointer<FrontendState> guard(this);
     const quint64 epoch = m_epoch;
-    m_client->subscribe(events, true, [guard, epoch](const Daemon::Response &response) {
+    const bool triedOutput = m_outputSubscribed && !m_outputEventsUnsupported;
+    m_client->subscribe(events, true, [guard, epoch, triedOutput](const Daemon::Response &response) {
         if (!guard || epoch != guard->m_epoch) return;
         if (response.type == Daemon::ResponseType::Error) {
-            guard->m_engineSubscribed = false; guard->m_librarySubscribed = false;
+            if (triedOutput && response.asError().code == Daemon::ErrorCode::InvalidRequest) {
+                guard->m_outputEventsUnsupported = true;
+                guard->m_outputSubscribed = false;
+                guard->updateSubscription();
+                return;
+            }
+            guard->m_engineSubscribed = false;
+            guard->m_librarySubscribed = false;
+            guard->m_outputSubscribed = false;
             emit guard->operationError(response.asError().message);
         }
     });
@@ -115,11 +133,15 @@ void FrontendState::updateSubscription()
 void FrontendState::refreshOutputs()
 {
     request(QStringLiteral("GetOutputs"), {}, [this](const Daemon::Response &response) {
-        m_outputs.clear(); m_outputsError.clear();
+        m_outputs.clear(); m_outputProtocols.clear(); m_outputsError.clear();
         if (response.type == Daemon::ResponseType::Outputs) {
             m_outputs = response.payload.value(QStringLiteral("outputs")).toArray().toVariantList();
+            m_outputProtocols = response.payload.value(QStringLiteral("protocols")).toObject().toVariantMap();
             m_outputsError = response.payload.value(QStringLiteral("error")).toString();
-        } else m_outputsError = response.asError().message;
+            emit outputsSnapshotReceived(response.payload);
+        } else {
+            m_outputsError = response.asError().message;
+        }
         emit outputsChanged();
     });
 }
@@ -178,6 +200,19 @@ void FrontendState::testVram(const QString &backend, const QString &command)
             : QVariantMap{{QStringLiteral("error"), response.asError().message}};
         emit vramTestChanged();
     });
+}
+
+void FrontendState::vramOverride(const QString &action)
+{
+    if (action.isEmpty()) return;
+    request(QStringLiteral("VramOverride"), {{QStringLiteral("action"), action}},
+        [this](const Daemon::Response &response) {
+            if (response.type == Daemon::ResponseType::Error) {
+                emit operationError(response.asError().message);
+            } else {
+                emit businessRefreshRequested();
+            }
+        });
 }
 
 void FrontendState::refreshLogs(const QString &level)

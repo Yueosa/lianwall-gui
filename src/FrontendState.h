@@ -14,6 +14,7 @@ class FrontendState : public QObject
     Q_PROPERTY(QVariantMap engineInfo READ engineInfo NOTIFY engineInfoChanged)
     Q_PROPERTY(QVariantMap runtime READ runtime NOTIFY runtimeChanged)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY outputsChanged)
+    Q_PROPERTY(QVariantMap outputProtocols READ outputProtocols NOTIFY outputsChanged)
     Q_PROPERTY(QVariantList hooks READ hooks NOTIFY hooksChanged)
     Q_PROPERTY(QVariantMap vramTest READ vramTest NOTIFY vramTestChanged)
     Q_PROPERTY(QVariantList logs READ logs NOTIFY logsChanged)
@@ -32,6 +33,7 @@ public:
     QVariantMap engineInfo() const { return m_engineInfo.toVariantMap(); }
     QVariantMap runtime() const { return m_runtime.toVariantMap(); }
     QVariantList outputs() const { return m_outputs; }
+    QVariantMap outputProtocols() const { return m_outputProtocols; }
     QVariantList hooks() const { return m_hooks; }
     QVariantMap vramTest() const { return m_vramTest; }
     QVariantList logs() const { return m_logs; }
@@ -46,6 +48,7 @@ public:
     bool rotationPaused() const { return m_rotationPaused; }
     bool temporaryPause() const { return m_temporaryPause; }
     void enableLibraryEvents();
+    void enableOutputEvents();
     Q_INVOKABLE void refreshEngine();
     Q_INVOKABLE void refreshOutputs();
     Q_INVOKABLE void refreshHooks();
@@ -53,6 +56,7 @@ public:
     Q_INVOKABLE void refreshRotation();
     Q_INVOKABLE void toggleRotation();
     Q_INVOKABLE void testVram(const QString &backend = QString(), const QString &command = QString());
+    Q_INVOKABLE void vramOverride(const QString &action);
     Q_INVOKABLE void exportLogs();
     bool exportLogsTo(const QString &path);
     Q_INVOKABLE void openLogsDirectory();
@@ -70,6 +74,7 @@ signals:
     void errorChanged();
     void rotationChanged();
     void businessRefreshRequested();
+    void outputsSnapshotReceived(const QJsonObject &snapshot);
     void operationError(const QString &message);
 private:
     void updateSubscription();
@@ -81,9 +86,10 @@ private:
     quint64 m_epoch = 0;
     quint64 m_revision = 0;
     bool m_haveRuntime = false;
-    bool m_engineSubscribed = false, m_librarySubscribed = false;
+    bool m_engineSubscribed = false, m_librarySubscribed = false, m_outputSubscribed = false, m_outputEventsUnsupported = false;
     QJsonObject m_engineInfo, m_runtime;
     QVariantList m_outputs, m_hooks, m_logs;
+    QVariantMap m_outputProtocols;
     QVariantMap m_vramTest;
     QString m_error, m_outputsError, m_hooksError;
     QString m_logsError, m_logPath, m_logFilter, m_requestedLogLevel;

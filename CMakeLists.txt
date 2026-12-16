@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(lianwall-gui VERSION 2.0.3 LANGUAGES CXX)
+project(lianwall-gui VERSION 3.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,7 @@ set(SOURCES
     src/DaemonState.cpp
     src/WallpaperListModel.cpp
     src/WallpaperController.cpp
+    src/OutputStageModel.cpp
     src/ThumbnailProvider.cpp
 )
 
@@ -51,6 +52,7 @@ set(HEADERS
     src/DaemonState.h
     src/WallpaperListModel.h
     src/WallpaperController.h
+    src/OutputStageModel.h
     src/ThumbnailProvider.h
 )
 
@@ -72,6 +74,8 @@ qt_add_qml_module(lianwall-gui
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES
+        qml/main.qml
+        qml/Theme.qml
         qml/components/UiIcon.qml
         qml/components/UiComboBox.qml
         qml/components/UiToolTip.qml
@@ -82,22 +86,15 @@ qt_add_qml_module(lianwall-gui
         qml/components/NumberSetting.qml
         qml/components/TextSetting.qml
         qml/components/ConfigChoice.qml
-        qml/pages/PlayerPage.qml
-        qml/pages/EnginePage.qml
-        qml/pages/AutomationPage.qml
-        qml/pages/PreferencesPage.qml
-        qml/main.qml
-        qml/Theme.qml
-        qml/components/NavBar.qml
-        qml/components/CountdownBar.qml
-        qml/components/TagEditor.qml
         qml/components/StyledScrollBar.qml
-        qml/pages/PlaceholderPage.qml
-        qml/pages/AboutPage.qml
-        qml/pages/DashboardPage.qml
-        qml/pages/LibraryPage.qml
+        qml/components/CollapsibleSection.qml
+        qml/components/MonitorSilhouette.qml
+        qml/components/ScreenStage.qml
+        qml/components/ScreenDock.qml
+        qml/components/GalleryInspectorDrawer.qml
+        qml/pages/ScreensPage.qml
+        qml/pages/GalleryPage.qml
         qml/pages/SettingsPage.qml
-        qml/dialogs/WallpaperDetailDialog.qml
     RESOURCES
         resources/resources.qrc
 )
@@ -154,6 +151,7 @@ if(LIANWALL_BUILD_TESTS)
         src/DaemonState.cpp src/DaemonState.h
         src/WallpaperController.cpp src/WallpaperController.h
         src/WallpaperListModel.cpp src/WallpaperListModel.h
+        src/OutputStageModel.cpp src/OutputStageModel.h
     )
     target_include_directories(test-daemon-client PRIVATE src)
     target_link_libraries(test-daemon-client PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)

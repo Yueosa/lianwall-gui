@@ -87,6 +87,7 @@ enum class EventType {
     ScanProgress,
     EngineChanged,
     LibraryChanged,
+    OutputChanged,
     Error,
     All,
 };
@@ -101,6 +102,7 @@ inline QString eventTypeToString(EventType e) {
         case EventType::TimePointReached:   return QStringLiteral("time_point_reached");
         case EventType::LibraryChanged: return QStringLiteral("library_changed");
         case EventType::EngineChanged: return QStringLiteral("engine_changed");
+        case EventType::OutputChanged: return QStringLiteral("output_changed");
         case EventType::ScanProgress:       return QStringLiteral("scan_progress");
         case EventType::Error:              return QStringLiteral("error");
         case EventType::All:                return QStringLiteral("all");
@@ -109,6 +111,7 @@ inline QString eventTypeToString(EventType e) {
 }
 
 inline EventType eventTypeFromString(const QString &s) {
+    if (s == QLatin1String("output_changed") || s == QLatin1String("OutputChanged")) return EventType::OutputChanged;
     if (s == QLatin1String("library_changed") || s == QLatin1String("LibraryChanged")) return EventType::LibraryChanged;
     if (s == QLatin1String("engine_changed") || s == QLatin1String("EngineChanged")) return EventType::EngineChanged;
     // 同时支持蛇形命名 (Subscribe 请求) 和驼峰命名 (Event 推送)
@@ -580,6 +583,19 @@ struct ErrorData {
     }
 };
 
+/// OutputChanged 事件数据
+struct OutputChangedData {
+    QString output;
+    QString reason;
+
+    static OutputChangedData fromJson(const QJsonObject &obj) {
+        return {
+            obj[QLatin1String("output")].toString(),
+            obj[QLatin1String("reason")].toString(),
+        };
+    }
+};
+
 /// 统一事件容器（由 DaemonClient 解析后分发）
 struct DaemonEvent {
     EventType type = EventType::All;
@@ -593,6 +609,7 @@ struct DaemonEvent {
     VramChangedData        asVramChanged()        const { return VramChangedData::fromJson(rawData); }
     TimePointReachedData   asTimePointReached()   const { return TimePointReachedData::fromJson(rawData); }
     ScanProgressData       asScanProgress()       const { return ScanProgressData::fromJson(rawData); }
+    OutputChangedData      asOutputChanged()      const { return OutputChangedData::fromJson(rawData); }
     ErrorData              asError()              const { return ErrorData::fromJson(rawData); }
 };
 
@@ -730,6 +747,65 @@ inline QByteArray getRotationStatus() {
         .toJson(QJsonDocument::Compact) + '\n';
 }
 
+inline QByteArray getOutputPlayback(const QString &output) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("GetOutputPlayback")},
+        {QStringLiteral("output"), output},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray setOutputWallpaper(const QString &output, const QString &path) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("SetOutputWallpaper")},
+        {QStringLiteral("output"), output},
+        {QStringLiteral("path"), path},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray setOutputMode(const QString &output, WallMode mode) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("SetOutputMode")},
+        {QStringLiteral("output"), output},
+        {QStringLiteral("mode"), wallModeToString(mode)},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray nextOutputWallpaper(const QString &output) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("NextOutputWallpaper")},
+        {QStringLiteral("output"), output},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray prevOutputWallpaper(const QString &output) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("PrevOutputWallpaper")},
+        {QStringLiteral("output"), output},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray setOutputRotation(const QString &output, int intervalSecs) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("SetOutputRotation")},
+        {QStringLiteral("output"), output},
+        {QStringLiteral("interval_secs"), qMax(0, intervalSecs)},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray stepAllOutputs(bool backwards) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("StepAllOutputs")},
+        {QStringLiteral("backwards"), backwards},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
+inline QByteArray vramOverride(const QString &action) {
+    return QJsonDocument(QJsonObject{
+        {QStringLiteral("cmd"), QStringLiteral("VramOverride")},
+        {QStringLiteral("action"), action},
+    }).toJson(QJsonDocument::Compact) + '\n';
+}
+
 } // namespace Request
 
 // ============================================================================
@@ -750,6 +826,8 @@ enum class ResponseType {
     RotationStatus,
     EngineInfo,
     Outputs,
+    OutputPlayback,
+    OutputBatch,
     HookList,
     Library,
     VramTest,
@@ -772,6 +850,8 @@ inline ResponseType responseTypeFromString(const QString &s) {
     if (s == QLatin1String("Event"))        return ResponseType::Event;
     if (s == QLatin1String("EngineInfo")) return ResponseType::EngineInfo;
     if (s == QLatin1String("Outputs")) return ResponseType::Outputs;
+    if (s == QLatin1String("OutputPlayback")) return ResponseType::OutputPlayback;
+    if (s == QLatin1String("OutputBatch")) return ResponseType::OutputBatch;
     if (s == QLatin1String("HookList")) return ResponseType::HookList;
     if (s == QLatin1String("Library")) return ResponseType::Library;
     if (s == QLatin1String("VramTest")) return ResponseType::VramTest;

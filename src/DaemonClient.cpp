@@ -259,13 +259,18 @@ void DaemonClient::sendRequest(const QByteArray &data, ResponseCallback cb)
     }
     const QString command = obj.value(QStringLiteral("cmd")).toString();
     const bool wallpaper = command == QLatin1String("Next") || command == QLatin1String("Prev")
-        || command == QLatin1String("SetMode") || command == QLatin1String("SetWallpaper");
+        || command == QLatin1String("SetMode") || command == QLatin1String("SetWallpaper")
+        || command == QLatin1String("SetOutputWallpaper") || command == QLatin1String("SetOutputMode")
+        || command == QLatin1String("NextOutputWallpaper") || command == QLatin1String("PrevOutputWallpaper")
+        || command == QLatin1String("StepAllOutputs") || command == QLatin1String("VramOverride");
     const qint64 timeout = static_cast<qint64>(m_requestTimeoutMs) * (wallpaper ? 6 : 1);
     const bool sync = command == QLatin1String("Subscribe")
         && obj.value(QStringLiteral("immediate_sync")).toBool();
     static const QHash<QString, Daemon::ResponseType> queryTypes = {
         {QStringLiteral("GetEngineInfo"), Daemon::ResponseType::EngineInfo},
         {QStringLiteral("GetOutputs"), Daemon::ResponseType::Outputs},
+        {QStringLiteral("GetOutputPlayback"), Daemon::ResponseType::OutputPlayback},
+        {QStringLiteral("StepAllOutputs"), Daemon::ResponseType::OutputBatch},
         {QStringLiteral("ListHooks"), Daemon::ResponseType::HookList},
         {QStringLiteral("GetLibrary"), Daemon::ResponseType::Library},
         {QStringLiteral("TestVram"), Daemon::ResponseType::VramTest},
@@ -433,6 +438,11 @@ void DaemonClient::getRotationStatus(ResponseCallback cb)
     sendRequest(Daemon::Request::getRotationStatus(), std::move(cb));
 }
 
+void DaemonClient::getOutputPlayback(const QString &output, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::getOutputPlayback(output), std::move(cb));
+}
+
 // ============================================================================
 // Command API
 // ============================================================================
@@ -455,6 +465,41 @@ void DaemonClient::setWallpaper(const QString &path, ResponseCallback cb)
 void DaemonClient::setMode(Daemon::WallMode mode, ResponseCallback cb)
 {
     sendRequest(Daemon::Request::setMode(mode), std::move(cb));
+}
+
+void DaemonClient::setOutputWallpaper(const QString &output, const QString &path, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::setOutputWallpaper(output, path), std::move(cb));
+}
+
+void DaemonClient::setOutputMode(const QString &output, Daemon::WallMode mode, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::setOutputMode(output, mode), std::move(cb));
+}
+
+void DaemonClient::nextOutputWallpaper(const QString &output, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::nextOutputWallpaper(output), std::move(cb));
+}
+
+void DaemonClient::prevOutputWallpaper(const QString &output, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::prevOutputWallpaper(output), std::move(cb));
+}
+
+void DaemonClient::setOutputRotation(const QString &output, int intervalSecs, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::setOutputRotation(output, intervalSecs), std::move(cb));
+}
+
+void DaemonClient::stepAllOutputs(bool backwards, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::stepAllOutputs(backwards), std::move(cb));
+}
+
+void DaemonClient::vramOverride(const QString &action, ResponseCallback cb)
+{
+    sendRequest(Daemon::Request::vramOverride(action), std::move(cb));
 }
 
 void DaemonClient::lock(const QString &path, ResponseCallback cb)

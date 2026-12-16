@@ -24,6 +24,7 @@ class ConfigManager;
 class WallpaperListModel;
 class WallpaperFilterModel;
 class WallpaperController;
+class OutputStageModel;
 
 class Application : public QObject {
     Q_OBJECT
@@ -104,6 +105,7 @@ private:
     // 壁纸模型
     WallpaperListModel  *m_wallpaperModel;
     WallpaperFilterModel *m_wallpaperFilterModel;
+    OutputStageModel *m_outputStageModel = nullptr;
 
     // 系统托盘
     QSystemTrayIcon *m_trayIcon;

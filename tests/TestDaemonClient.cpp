@@ -5,6 +5,7 @@
 #include "DaemonState.h"
 #include "WallpaperController.h"
 #include "WallpaperListModel.h"
+#include "OutputStageModel.h"
 
 #include <QJsonDocument>
 #include <QFile>
@@ -644,6 +645,220 @@ private slots:
         QTest::qWait(1200);
         QVERIFY(!QFile::exists(directory.path() + "/fake-daemon.sh.called"));
         client->setAutoReconnect(false);
+    }
+
+    void outputStagePopulatesGeometryPlaybackAndCoalescesEvents()
+    {
+        DaemonState state(client.get());
+        FrontendState frontend(client.get());
+        ConfigManager config(client.get());
+        WallpaperListModel wallpapers(client.get(), nullptr);
+        OutputStageModel stage(client.get(), &state, &frontend, &config, &wallpapers);
+
+        // 先加载壁纸空间以验证 ActiveOutputsRole 反向同步
+        wallpapers.load("Video");
+        auto pending = request();
+        QCOMPARE(pending["cmd"].toString(), QString("GetSpace"));
+        reply(pending["id"].toInteger(), "Space", {{"mode", "Video"}, {"items", QJsonArray{
+            QJsonObject{{"path", "/walls/land.mp4"}, {"filename", "land.mp4"}, {"locked", false}},
+            QJsonObject{{"path", "/walls/port.jpg"}, {"filename", "port.jpg"}, {"locked", false}},
+        }}});
+        QTRY_COMPARE(wallpapers.count(), 2);
+
+        // 触发 GetOutputs 并返回带逻辑几何的双屏（横屏 + 竖屏）
+        frontend.refreshOutputs();
+        pending = request();
+        QCOMPARE(pending["cmd"].toString(), QString("GetOutputs"));
+        reply(pending["id"].toInteger(), "Outputs", {
+            {"schema_version", 1},
+            {"available", true},
+            {"truncated", false},
+            {"protocols", QJsonObject{{"compositor", true}, {"layer_shell", true}, {"viewporter", true}}},
+            {"outputs", QJsonArray{
+                QJsonObject{{"registry_id", 1}, {"name", "DP-1"}, {"width", 2560}, {"height", 1440},
+                            {"refresh_millihz", 144000}, {"integer_scale", 1}, {"transform", 0},
+                            {"native_selectable", true}, {"x", 1080}, {"y", 240},
+                            {"logical_width", 2560}, {"logical_height", 1440}},
+                QJsonObject{{"registry_id", 2}, {"name", "HDMI-A-1"}, {"width", 1920}, {"height", 1080},
+                            {"refresh_millihz", 60000}, {"integer_scale", 1}, {"transform", 3},
+                            {"native_selectable", true}, {"x", 0}, {"y", 0},
+                            {"logical_width", 1080}, {"logical_height", 1920}},
+            }},
+        });
+        QTRY_COMPARE(stage.count(), 2);
+        QCOMPARE(stage.detectedMonitorCount(), 2);
+        QVERIFY(stage.multiOutputCapable());
+        QCOMPARE(stage.index(0).data(OutputStageModel::OrientationRole).toString(), QString("landscape"));
+        QCOMPARE(stage.index(1).data(OutputStageModel::OrientationRole).toString(), QString("portrait"));
+        QCOMPARE(stage.index(0).data(OutputStageModel::LogicalXRole).toInt(), 1080);
+        QCOMPARE(stage.index(1).data(OutputStageModel::LogicalHeightRole).toInt(), 1920);
+
+        // 应答两路 GetOutputPlayback
+        for (int i = 0; i < 2; ++i) {
+            auto q = request();
+            QCOMPARE(q["cmd"].toString(), QString("GetOutputPlayback"));
+            const QString out = q["output"].toString();
+            if (out == "DP-1") {
+                reply(q["id"].toInteger(), "OutputPlayback", {
+                    {"revision", 1}, {"phase", "running"}, {"current", "/walls/land.mp4"},
+                    {"media", "Video"}, {"output", "DP-1"}, {"decoder", "vulkan"},
+                    {"rotation_interval_secs", 600}, {"paused", false}, {"next_switch_secs", 420},
+                    {"can_go_back", true}, {"can_go_forward", true}, {"vram_degraded", false},
+                });
+            } else {
+                reply(q["id"].toInteger(), "OutputPlayback", {
+                    {"revision", 1}, {"phase", "running"}, {"current", "/walls/port.jpg"},
+                    {"media", "Image"}, {"output", "HDMI-A-1"},
+                    {"rotation_interval_secs", 300}, {"paused", true}, {"next_switch_secs", QJsonValue::Null},
+                    {"can_go_back", false}, {"can_go_forward", true}, {"vram_degraded", true},
+                });
+            }
+        }
+        QTRY_COMPARE(stage.index(0).data(OutputStageModel::CurrentPathRole).toString(), QString("/walls/land.mp4"));
+        QTRY_COMPARE(stage.index(1).data(OutputStageModel::CurrentPathRole).toString(), QString("/walls/port.jpg"));
+        QVERIFY(stage.hasAnyVramDegraded());
+        QCOMPARE(wallpapers.index(0).data(WallpaperListModel::ActiveOutputsRole).toStringList(), QStringList{"DP-1"});
+        QCOMPARE(wallpapers.index(1).data(WallpaperListModel::ActiveOutputsRole).toStringList(), QStringList{"HDMI-A-1"});
+
+        // 连续 OutputChanged 事件应合并为单次 GetOutputPlayback 刷新
+        event("OutputChanged", {{"output", "HDMI-A-1"}, {"reason", "presented"}});
+        event("OutputChanged", {{"output", "HDMI-A-1"}, {"reason", "rotation_changed"}});
+        auto coalesced = request();
+        QCOMPARE(coalesced["cmd"].toString(), QString("GetOutputPlayback"));
+        QCOMPARE(coalesced["output"].toString(), QString("HDMI-A-1"));
+        reply(coalesced["id"].toInteger(), "OutputPlayback", {
+            {"revision", 2}, {"phase", "running"}, {"current", "/walls/port.jpg"},
+            {"media", "Image"}, {"output", "HDMI-A-1"}, {"rotation_interval_secs", 0}, {"paused", true},
+        });
+        QTest::qWait(180);
+        QVERIFY(!peer->canReadLine());
+    }
+
+    void outputStageMutationsStepAllAndConfigOverrides()
+    {
+        DaemonState state(client.get());
+        FrontendState frontend(client.get());
+        ConfigManager config(client.get());
+        OutputStageModel stage(client.get(), &state, &frontend, &config);
+
+        frontend.refreshOutputs();
+        auto q = request();
+        reply(q["id"].toInteger(), "Outputs", {
+            {"schema_version", 1}, {"available", true}, {"truncated", false},
+            {"protocols", QJsonObject{{"compositor", true}}},
+            {"outputs", QJsonArray{
+                QJsonObject{{"registry_id", 1}, {"name", "DP-1"}, {"width", 2560}, {"height", 1440}, {"native_selectable", true}},
+                QJsonObject{{"registry_id", 2}, {"name", "HDMI-A-1"}, {"width", 1080}, {"height", 1920}, {"native_selectable", true}},
+            }},
+        });
+        QTRY_COMPARE(stage.count(), 2);
+        for (int i = 0; i < 2; ++i) {
+            auto pb = request();
+            reply(pb["id"].toInteger(), "OutputPlayback", {{"revision", 1}, {"phase", "idle"}, {"output", pb["output"].toString()}});
+        }
+
+        // 单屏投送壁纸
+        stage.setOutputWallpaper("HDMI-A-1", "/walls/p1.jpg");
+        QVERIFY(stage.index(1).data(OutputStageModel::BusyRole).toBool());
+        auto setReq = request();
+        QCOMPARE(setReq["cmd"].toString(), QString("SetOutputWallpaper"));
+        QCOMPARE(setReq["output"].toString(), QString("HDMI-A-1"));
+        QCOMPARE(setReq["path"].toString(), QString("/walls/p1.jpg"));
+        reply(setReq["id"].toInteger(), "Ok");
+        QTRY_VERIFY(!stage.index(1).data(OutputStageModel::BusyRole).toBool());
+        // Drain follow-up GetOutputPlayback + GetStatus
+        for (int i = 0; i < 2; ++i) {
+            auto follow = request();
+            if (follow["cmd"].toString() == "GetOutputPlayback")
+                reply(follow["id"].toInteger(), "OutputPlayback", {{"revision", 2}, {"phase", "running"}, {"current", "/walls/p1.jpg"}});
+            else if (follow["cmd"].toString() == "GetStatus")
+                reply(follow["id"].toInteger(), "Status", {{"mode", "Video"}, {"engine", "native"}});
+        }
+
+        // 批量步进全部屏幕 + 部分失败上报
+        QSignalSpy errors(&stage, &OutputStageModel::operationError);
+        stage.stepAllOutputs(false);
+        QVERIFY(stage.batchBusy());
+        auto batchReq = request();
+        QCOMPARE(batchReq["cmd"].toString(), QString("StepAllOutputs"));
+        QCOMPARE(batchReq["backwards"].toBool(), false);
+        peer->write(QJsonDocument(QJsonObject{
+            {"id", batchReq["id"]}, {"type", "OutputBatch"},
+            {"payload", QJsonArray{
+                QJsonObject{{"output", "DP-1"}, {"success", true}, {"error", QJsonValue::Null}},
+                QJsonObject{{"output", "HDMI-A-1"}, {"success", false}, {"error", "empty space"}},
+            }},
+        }).toJson(QJsonDocument::Compact) + '\n');
+        peer->flush();
+        QTRY_VERIFY(!stage.batchBusy());
+        QCOMPARE(errors.count(), 1);
+        QVERIFY(errors.first().first().toString().contains("HDMI-A-1"));
+        // Drain follow-up queries
+        for (int i = 0; i < 3; ++i) {
+            auto follow = request();
+            if (follow["cmd"].toString() == "GetOutputPlayback")
+                reply(follow["id"].toInteger(), "OutputPlayback", {{"revision", 3}, {"phase", "running"}});
+            else if (follow["cmd"].toString() == "GetStatus")
+                reply(follow["id"].toInteger(), "Status", {{"mode", "Video"}, {"engine", "native"}});
+        }
+
+        // ConfigManager per-output override atomic merge & clear
+        config.setOutputOverride("HDMI-A-1", {{"fit", "fit"}, {"decode", "software"}});
+        auto cfgReq = request();
+        QCOMPARE(cfgReq["cmd"].toString(), QString("SetConfig"));
+        QCOMPARE(cfgReq["key"].toString(), QString("multi_output.outputs"));
+        const auto hdmiObj = cfgReq["value"].toObject().value("HDMI-A-1").toObject();
+        QCOMPARE(hdmiObj.value("fit").toString(), QString("fit"));
+        QCOMPARE(hdmiObj.value("decode").toString(), QString("software"));
+        reply(cfgReq["id"].toInteger(), "Ok");
+    }
+
+    void externalBackendFallsBackToUnifiedSingleStage()
+    {
+        DaemonState state(client.get());
+        FrontendState frontend(client.get());
+        ConfigManager config(client.get());
+        OutputStageModel stage(client.get(), &state, &frontend, &config);
+
+        frontend.refreshEngine();
+        auto engReq = request();
+        QCOMPARE(engReq["cmd"].toString(), QString("GetEngineInfo"));
+        reply(engReq["id"].toInteger(), "EngineInfo", {
+            {"schema_version", 1},
+            {"configured_image", "awww"},
+            {"configured_video", "mpvpaper"},
+            {"configured_decode", "software"},
+            {"active_backend", "mpvpaper"},
+            {"backends", QJsonArray{}},
+            {"native", QJsonValue::Null},
+        });
+        // Drain auto Subscribe from refreshEngine
+        auto subReq = request();
+        QCOMPARE(subReq["cmd"].toString(), QString("Subscribe"));
+        reply(subReq["id"].toInteger(), "Subscribed", {{"session_id", "s1"}, {"subscribed_events", QJsonArray{"all"}}});
+        reply(0, "Status", {{"mode", "Video"}, {"engine", "mpvpaper"}, {"current", "/walls/legacy.mp4"}});
+        reply(0, "EngineInfo", {{"schema_version", 1}, {"configured_image", "awww"}, {"configured_video", "mpvpaper"}, {"active_backend", "mpvpaper"}, {"backends", QJsonArray{}}, {"native", QJsonValue::Null}});
+
+        frontend.refreshOutputs();
+        auto outReq = request();
+        reply(outReq["id"].toInteger(), "Outputs", {
+            {"schema_version", 1}, {"available", true}, {"truncated", false},
+            {"protocols", QJsonObject{}},
+            {"outputs", QJsonArray{
+                QJsonObject{{"registry_id", 1}, {"name", "DP-1"}, {"width", 2560}, {"height", 1440}, {"native_selectable", true}},
+                QJsonObject{{"registry_id", 2}, {"name", "HDMI-A-1"}, {"width", 1080}, {"height", 1920}, {"native_selectable", true}},
+            }},
+        });
+        QTRY_COMPARE(stage.detectedMonitorCount(), 2);
+        QVERIFY(stage.externalBackendActive());
+        QVERIFY(!stage.multiOutputCapable());
+        QCOMPARE(stage.count(), 1);
+
+        // 外部后端下 nextOutput 应回退至传统 Next 指令
+        stage.nextOutput("DP-1");
+        auto nextReq = request();
+        QCOMPARE(nextReq["cmd"].toString(), QString("Next"));
+        reply(nextReq["id"].toInteger(), "Ok");
     }
 
 };

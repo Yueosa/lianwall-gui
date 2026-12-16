@@ -91,6 +91,15 @@ QVariant WallpaperListModel::data(const QModelIndex &index, int role) const
     case TimeConstraintsRole: return item.timeConstraints;
     case ModifiedRole:   return m_modifiedTimes.value(item.path);
     case IsVideoRole:     return isVideoFile(item.filename);
+    case WidthRole:       return m_metadata.value(item.path).value("media_geometry").toMap().value("width", 0);
+    case HeightRole:      return m_metadata.value(item.path).value("media_geometry").toMap().value("height", 0);
+    case OrientationRole: return m_metadata.value(item.path).value("media_geometry").toMap().value("orientation", QString());
+    case ActiveOutputsRole: {
+        auto outputs = m_activeOutputsByPath.value(item.path);
+        if (outputs.isEmpty() && !m_activePath.isEmpty() && item.path == m_activePath)
+            outputs.append(QString());
+        return outputs;
+    }
     }
     return {};
 }
@@ -111,6 +120,10 @@ QHash<int, QByteArray> WallpaperListModel::roleNames() const
         { TimeConstraintsRole, "wallpaperTimeConstraints" },
         { ModifiedRole, "wallpaperModified" },
         { IsVideoRole,    "wallpaperIsVideo" },
+        { WidthRole,      "wallpaperWidth" },
+        { HeightRole,     "wallpaperHeight" },
+        { OrientationRole,"wallpaperOrientation" },
+        { ActiveOutputsRole, "wallpaperActiveOutputs" },
     };
 }
 
@@ -382,6 +395,46 @@ void WallpaperListModel::setAsCurrentByPath(const QString &path)
     }
 }
 
+void WallpaperListModel::setActiveOutputMap(const QHash<QString, QStringList> &pathToOutputs)
+{
+    if (m_activeOutputsByPath == pathToOutputs)
+        return;
+    m_activeOutputsByPath = pathToOutputs;
+    if (!m_items.isEmpty())
+        emit dataChanged(index(0), index(m_items.size() - 1), { ActiveOutputsRole, IsCurrentRole });
+}
+
+QVariantMap WallpaperListModel::itemInfoByPath(const QString &path) const
+{
+    QVariantMap info;
+    if (path.isEmpty())
+        return info;
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (m_items[i].path != path)
+            continue;
+        const auto idx = index(i);
+        info.insert(QStringLiteral("path"), path);
+        info.insert(QStringLiteral("filename"), data(idx, FilenameRole));
+        info.insert(QStringLiteral("locked"), data(idx, LockedRole));
+        info.insert(QStringLiteral("inCooldown"), data(idx, InCooldownRole));
+        info.insert(QStringLiteral("isCurrent"), data(idx, IsCurrentRole));
+        info.insert(QStringLiteral("favorite"), data(idx, FavoriteRole));
+        info.insert(QStringLiteral("playCount"), data(idx, PlayCountRole));
+        info.insert(QStringLiteral("displaySeconds"), data(idx, DisplaySecondsRole));
+        info.insert(QStringLiteral("addedAt"), data(idx, AddedAtRole));
+        info.insert(QStringLiteral("lastUsed"), data(idx, LastUsedRole));
+        info.insert(QStringLiteral("outsideSchedule"), data(idx, OutsideScheduleRole));
+        info.insert(QStringLiteral("timeConstraints"), data(idx, TimeConstraintsRole));
+        info.insert(QStringLiteral("isVideo"), data(idx, IsVideoRole));
+        info.insert(QStringLiteral("width"), data(idx, WidthRole));
+        info.insert(QStringLiteral("height"), data(idx, HeightRole));
+        info.insert(QStringLiteral("orientation"), data(idx, OrientationRole));
+        info.insert(QStringLiteral("activeOutputs"), data(idx, ActiveOutputsRole));
+        break;
+    }
+    return info;
+}
+
 // ============================================================================
 // WallpaperFilterModel
 // ============================================================================
@@ -447,6 +500,26 @@ void WallpaperFilterModel::setLockFilter(int filter)
     emit lockFilterChanged();
 }
 
+void WallpaperFilterModel::setOrientationFilter(const QString &orientation)
+{
+    if (m_orientationFilter == orientation)
+        return;
+    beginFilterChange();
+    m_orientationFilter = orientation;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    emit orientationFilterChanged();
+}
+
+void WallpaperFilterModel::setMediaFilter(const QString &media)
+{
+    if (m_mediaFilter == media)
+        return;
+    beginFilterChange();
+    m_mediaFilter = media;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    emit mediaFilterChanged();
+}
+
 bool WallpaperFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
     auto srcModel = sourceModel();
@@ -456,6 +529,17 @@ bool WallpaperFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex &so
     auto idx = srcModel->index(sourceRow, 0, sourceParent);
 
     if (m_favoritesOnly && !idx.data(WallpaperListModel::FavoriteRole).toBool()) return false;
+
+    if (!m_mediaFilter.isEmpty()) {
+        const bool isVideo = idx.data(WallpaperListModel::IsVideoRole).toBool();
+        if (m_mediaFilter == QLatin1String("Video") && !isVideo) return false;
+        if (m_mediaFilter == QLatin1String("Image") && isVideo) return false;
+    }
+
+    if (!m_orientationFilter.isEmpty()) {
+        const QString ori = idx.data(WallpaperListModel::OrientationRole).toString();
+        if (ori != m_orientationFilter) return false;
+    }
 
     // 搜索过滤（文件名）
     if (!m_searchText.isEmpty()) {

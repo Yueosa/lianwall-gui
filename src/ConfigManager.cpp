@@ -255,6 +255,24 @@ void ConfigManager::applyFullConfig(const QJsonObject &config)
         auto v = daemon["log_level"].toString("info");
         if (m_logLevel != v) { m_logLevel = v; emit logLevelChanged(); }
     }
+
+    // --- multi_output ---
+    auto multi = config["multi_output"].toObject();
+    {
+        bool changed = false;
+        auto primary = multi["primary"].toString();
+        if (m_multiOutputPrimary != primary) {
+            m_multiOutputPrimary = primary;
+            changed = true;
+        }
+        auto outputs = multi["outputs"].toObject();
+        if (m_multiOutputOutputs != outputs) {
+            m_multiOutputOutputs = outputs;
+            changed = true;
+        }
+        if (changed)
+            emit multiOutputChanged();
+    }
 }
 
 void ConfigManager::applySingleKey(const QString &key, const QJsonValue &value)
@@ -283,6 +301,8 @@ void ConfigManager::applySingleKey(const QString &key, const QJsonValue &value)
     else if (key == QLatin1String("vram.backend"))            { auto v = value.toString(); if (m_vramBackend != v) { m_vramBackend = v; emit vramBackendChanged(); } }
     else if (key == QLatin1String("vram.custom_command"))     { auto v = value.toString(); if (m_vramCustomCommand != v) { m_vramCustomCommand = v; emit vramCustomCommandChanged(); } }
     else if (key == QLatin1String("daemon.log_level"))        { auto v = value.toString(); if (m_logLevel != v) { m_logLevel = v; emit logLevelChanged(); } }
+    else if (key == QLatin1String("multi_output.primary"))    { auto v = value.toString(); if (m_multiOutputPrimary != v) { m_multiOutputPrimary = v; emit multiOutputChanged(); } }
+    else if (key == QLatin1String("multi_output.outputs"))    { auto v = value.toObject(); if (m_multiOutputOutputs != v) { m_multiOutputOutputs = v; emit multiOutputChanged(); } }
     else {
         qDebug() << "[ConfigManager] Unknown config key:" << key;
     }
@@ -421,6 +441,44 @@ void ConfigManager::setVramCustomCommand(const QString &command)
 void ConfigManager::setLogLevel(const QString &level)
 {
     sendSetConfig("daemon.log_level", level);
+}
+
+QVariantMap ConfigManager::outputOverride(const QString &output) const
+{
+    return m_multiOutputOutputs.value(output).toObject().toVariantMap();
+}
+
+void ConfigManager::setMultiOutputPrimary(const QString &output)
+{
+    sendSetConfig(QStringLiteral("multi_output.primary"), output.trimmed());
+}
+
+void ConfigManager::setOutputOverride(const QString &output, const QVariantMap &patch)
+{
+    const QString trimmed = output.trimmed();
+    if (trimmed.isEmpty())
+        return;
+
+    QJsonObject allOutputs = m_document.value(QStringLiteral("multi_output"))
+                                 .toObject()
+                                 .value(QStringLiteral("outputs"))
+                                 .toObject();
+    QJsonObject entry = allOutputs.value(trimmed).toObject();
+    for (auto it = patch.cbegin(); it != patch.cend(); ++it) {
+        const QVariant &val = it.value();
+        if (!val.isValid() || val.isNull()
+            || (val.typeId() == QMetaType::QString && val.toString().isEmpty())) {
+            entry.remove(it.key());
+        } else {
+            entry.insert(it.key(), QJsonValue::fromVariant(val));
+        }
+    }
+    if (entry.isEmpty()) {
+        allOutputs.remove(trimmed);
+    } else {
+        allOutputs.insert(trimmed, entry);
+    }
+    sendSetConfig(QStringLiteral("multi_output.outputs"), allOutputs);
 }
 
 // ============================================================================

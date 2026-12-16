@@ -68,6 +68,7 @@ public:
     void getTimeInfo(ResponseCallback cb = nullptr);
     void getConfig(const QString &key = QString(), ResponseCallback cb = nullptr);
     void getRotationStatus(ResponseCallback cb = nullptr);
+    void getOutputPlayback(const QString &output, ResponseCallback cb = nullptr);
 
     // ========================================================================
     // Command 请求
@@ -77,6 +78,13 @@ public:
     void prev(ResponseCallback cb = nullptr);
     void setWallpaper(const QString &path, ResponseCallback cb = nullptr);
     void setMode(Daemon::WallMode mode, ResponseCallback cb = nullptr);
+    void setOutputWallpaper(const QString &output, const QString &path, ResponseCallback cb = nullptr);
+    void setOutputMode(const QString &output, Daemon::WallMode mode, ResponseCallback cb = nullptr);
+    void nextOutputWallpaper(const QString &output, ResponseCallback cb = nullptr);
+    void prevOutputWallpaper(const QString &output, ResponseCallback cb = nullptr);
+    void setOutputRotation(const QString &output, int intervalSecs, ResponseCallback cb = nullptr);
+    void stepAllOutputs(bool backwards, ResponseCallback cb = nullptr);
+    void vramOverride(const QString &action, ResponseCallback cb = nullptr);
     void lock(const QString &path, ResponseCallback cb = nullptr);
     void unlock(const QString &path, ResponseCallback cb = nullptr);
     void toggleLock(const QString &path, ResponseCallback cb = nullptr);
